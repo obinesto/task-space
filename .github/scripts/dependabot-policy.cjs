@@ -20,10 +20,15 @@ const VERSION = /^\d+\.\d+\.\d+(?:-[a-z0-9.-]+)?(?:\+[a-z0-9.-]+)?$/i;
 class ManualReviewError extends Error {}
 
 function isDependabotPullRequest(pr, repository) {
-  return pr.state === "open" && !pr.draft &&
+  return (
+    pr.state === "open" &&
+    !pr.draft &&
     pr.user?.login === "dependabot[bot]" &&
-    pr.head.repo?.full_name === repository && pr.base.repo?.full_name === repository &&
-    pr.head.ref.startsWith("dependabot/") && pr.head.ref !== pr.base.ref;
+    pr.head.repo?.full_name === repository &&
+    pr.base.repo?.full_name === repository &&
+    pr.head.ref.startsWith("dependabot/") &&
+    pr.head.ref !== pr.base.ref
+  );
 }
 
 function packageRecord(record, fallbackName) {
@@ -31,8 +36,14 @@ function packageRecord(record, fallbackName) {
   let unsupported;
   try {
     const source = new URL(record.resolved);
-    if (source.protocol !== "https:" || source.username || source.password || source.search || source.port ||
-      !["registry.npmjs.org", "registry.yarnpkg.com"].includes(source.hostname)) {
+    if (
+      source.protocol !== "https:" ||
+      source.username ||
+      source.password ||
+      source.search ||
+      source.port ||
+      !["registry.npmjs.org", "registry.yarnpkg.com"].includes(source.hostname)
+    ) {
       throw new Error("The package is not pinned to a public npm registry tarball.");
     }
     const parts = decodeURIComponent(source.pathname).slice(1).split("/-/");
@@ -45,7 +56,10 @@ function packageRecord(record, fallbackName) {
     unsupported = error.message;
   }
   return {
-    name, version: record.version, resolved: record.resolved, integrity: record.integrity,
+    name,
+    version: record.version,
+    resolved: record.resolved,
+    integrity: record.integrity,
     unsupported,
     identity: JSON.stringify([name, record.version, record.resolved, record.integrity]),
   };
@@ -80,7 +94,8 @@ function parseNpmLock(text) {
 // Unexpected formats are held instead of being treated as an empty dependency set.
 function parseYarnLock(text) {
   if (!text) return [];
-  if (!text.includes("# yarn lockfile v1")) throw new ManualReviewError("Only Yarn Classic v1 lockfiles are supported.");
+  if (!text.includes("# yarn lockfile v1"))
+    throw new ManualReviewError("Only Yarn Classic v1 lockfiles are supported.");
   const records = [];
   let entry;
   function finish() {
@@ -109,13 +124,18 @@ function parseYarnLock(text) {
 
 function findNewReleases(before, after) {
   const existing = new Set(before.map(record => record.identity));
-  return [...new Map(after.filter(record => !existing.has(record.identity))
-    .map(record => [record.identity, record])).values()];
+  return [
+    ...new Map(
+      after.filter(record => !existing.has(record.identity)).map(record => [record.identity, record])
+    ).values(),
+  ];
 }
 
 async function readFile(github, context, filename, ref) {
   const { data } = await github.rest.repos.getContent({
-    ...context.repo, path: filename, ref,
+    ...context.repo,
+    path: filename,
+    ref,
     headers: { accept: "application/vnd.github.raw+json" },
   });
   if (typeof data === "string") return data;
@@ -127,17 +147,26 @@ async function readFile(github, context, filename, ref) {
 
 async function changedReleases(github, context, pr) {
   const files = await github.paginate(github.rest.pulls.listFiles, {
-    ...context.repo, pull_number: pr.number, per_page: 100,
+    ...context.repo,
+    pull_number: pr.number,
+    per_page: 100,
   });
   const basename = filename => filename.split("/").at(-1);
   const directory = filename => filename.slice(0, filename.lastIndexOf("/") + 1);
-  if (!files.length || files.some(file =>
-    !["package.json", ...LOCKFILES].includes(basename(file.filename)) || file.status === "renamed")) {
+  if (
+    !files.length ||
+    files.some(file => !["package.json", ...LOCKFILES].includes(basename(file.filename)) || file.status === "renamed")
+  ) {
     throw new ManualReviewError("The PR contains changes outside supported dependency manifests and lockfiles.");
   }
   const locks = files.filter(file => LOCKFILES.has(basename(file.filename)));
-  if (files.some(file => basename(file.filename) === "package.json" &&
-    !locks.some(lock => directory(lock.filename) === directory(file.filename)))) {
+  if (
+    files.some(
+      file =>
+        basename(file.filename) === "package.json" &&
+        !locks.some(lock => directory(lock.filename) === directory(file.filename))
+    )
+  ) {
     throw new ManualReviewError("A manifest changed without its lockfile. Manual review is required.");
   }
   const result = [];
@@ -166,13 +195,18 @@ function affectedProjects(projects, files, manifests) {
     if (!records?.length) return all;
     for (const manifest of records) {
       if (manifest.workspaces) return all;
-      const dependencies = { ...manifest.dependencies, ...manifest.devDependencies,
-        ...manifest.peerDependencies, ...manifest.optionalDependencies };
+      const dependencies = {
+        ...manifest.dependencies,
+        ...manifest.devDependencies,
+        ...manifest.peerDependencies,
+        ...manifest.optionalDependencies,
+      };
       for (const [name, value] of Object.entries(dependencies)) {
         if (typeof value !== "string") return all;
         if (value.startsWith("workspace:")) return all;
-        const targets = all.filter(target => target !== directory &&
-          manifests[target]?.some(record => record.name === name));
+        const targets = all.filter(
+          target => target !== directory && manifests[target]?.some(record => record.name === name)
+        );
         if (/^(file:|link:)/.test(value)) {
           const target = posix.join(directory, value.replace(/^(file:|link:)/, ""));
           if (!all.includes(target)) return all;
@@ -198,7 +232,12 @@ function affectedProjects(projects, files, manifests) {
 async function findLatestValidationRun({ github, context, workflowId, branch, headSha }) {
   for (let page = 1; ; page++) {
     const { data } = await github.rest.actions.listWorkflowRuns({
-      ...context.repo, workflow_id: workflowId, branch, head_sha: headSha, per_page: 100, page,
+      ...context.repo,
+      workflow_id: workflowId,
+      branch,
+      head_sha: headSha,
+      per_page: 100,
+      page,
     });
     const run = data.workflow_runs.find(candidate => candidate.display_title !== IGNORED_RUN);
     if (run || data.workflow_runs.length < 100) return run;
@@ -207,36 +246,49 @@ async function findLatestValidationRun({ github, context, workflowId, branch, he
 
 async function inspectReleases(records, { now = Date.now(), fetchMetadata } = {}) {
   const metadata = new Map();
-  const getMetadata = fetchMetadata || (async name => {
-    const response = await globalThis.fetch("https://registry.npmjs.org/" + encodeURIComponent(name), {
-      headers: { accept: "application/json" }, redirect: "error",
-      signal: globalThis.AbortSignal.timeout(15000),
+  const getMetadata =
+    fetchMetadata ||
+    (async name => {
+      const response = await globalThis.fetch("https://registry.npmjs.org/" + encodeURIComponent(name), {
+        headers: { accept: "application/json" },
+        redirect: "error",
+        signal: globalThis.AbortSignal.timeout(15000),
+      });
+      if (!response.ok) throw new Error("The npm registry could not verify " + name + ".");
+      return response.json();
     });
-    if (!response.ok) throw new Error("The npm registry could not verify " + name + ".");
-    return response.json();
-  });
   const results = [];
   for (let offset = 0; offset < records.length; offset += 8) {
-    const batch = await Promise.all(records.slice(offset, offset + 8).map(async record => {
-      if (record.unsupported) throw new ManualReviewError(record.name + ": " + record.unsupported);
-      if (!metadata.has(record.name)) metadata.set(record.name, Promise.resolve().then(() => getMetadata(record.name)));
-      const info = await metadata.get(record.name);
-      const published = Date.parse(info.time?.[record.version]);
-      const version = info.versions?.[record.version];
-      if (!version || !Number.isFinite(published) || published > now) {
-        throw new Error("The publication date of " + record.name + "@" + record.version + " could not be verified.");
-      }
-      const tarball = version.dist?.tarball;
-      if (!tarball || new URL(tarball).pathname !== new URL(record.resolved).pathname) {
-        throw new ManualReviewError("The registry tarball of " + record.name + "@" + record.version + " does not match the lockfile.");
-      }
-      const integrity = version.dist?.integrity;
-      if (record.integrity && integrity && !record.integrity.split(/\s+/).includes(integrity)) {
-        throw new ManualReviewError("The registry integrity of " + record.name + "@" + record.version + " does not match the lockfile.");
-      }
-      const eligibleAt = published + MINIMUM_AGE_DAYS * DAY_MS;
-      return { name: record.name, version: record.version, eligibleAt, mature: now >= eligibleAt };
-    }));
+    const batch = await Promise.all(
+      records.slice(offset, offset + 8).map(async record => {
+        if (record.unsupported) throw new ManualReviewError(record.name + ": " + record.unsupported);
+        if (!metadata.has(record.name))
+          metadata.set(
+            record.name,
+            Promise.resolve().then(() => getMetadata(record.name))
+          );
+        const info = await metadata.get(record.name);
+        const published = Date.parse(info.time?.[record.version]);
+        const version = info.versions?.[record.version];
+        if (!version || !Number.isFinite(published) || published > now) {
+          throw new Error("The publication date of " + record.name + "@" + record.version + " could not be verified.");
+        }
+        const tarball = version.dist?.tarball;
+        if (!tarball || new URL(tarball).pathname !== new URL(record.resolved).pathname) {
+          throw new ManualReviewError(
+            "The registry tarball of " + record.name + "@" + record.version + " does not match the lockfile."
+          );
+        }
+        const integrity = version.dist?.integrity;
+        if (record.integrity && integrity && !record.integrity.split(/\s+/).includes(integrity)) {
+          throw new ManualReviewError(
+            "The registry integrity of " + record.name + "@" + record.version + " does not match the lockfile."
+          );
+        }
+        const eligibleAt = published + MINIMUM_AGE_DAYS * DAY_MS;
+        return { name: record.name, version: record.version, eligibleAt, mature: now >= eligibleAt };
+      })
+    );
     results.push(...batch);
   }
   return results;
@@ -244,7 +296,9 @@ async function inspectReleases(records, { now = Date.now(), fetchMetadata } = {}
 
 async function reviewedUrgency(github, context, pr) {
   const reviews = await github.paginate(github.rest.pulls.listReviews, {
-    ...context.repo, pull_number: pr.number, per_page: 100,
+    ...context.repo,
+    pull_number: pr.number,
+    per_page: 100,
   });
   const latest = new Map();
   for (const review of reviews) {
@@ -256,7 +310,8 @@ async function reviewedUrgency(github, context, pr) {
   for (const review of latest.values()) {
     if (review.state !== "APPROVED" || review.commit_id !== pr.head.sha || !review.body?.trim()) continue;
     const { data } = await github.rest.repos.getCollaboratorPermissionLevel({
-      ...context.repo, username: review.user.login,
+      ...context.repo,
+      username: review.user.login,
     });
     if (["admin", "maintain", "write"].includes(data.permission) || data.user?.permissions?.push) return true;
   }
@@ -272,19 +327,24 @@ async function checkReleaseAge({ github, context, core, now = Date.now(), fetchM
     core.setOutput("projects", JSON.stringify(state === "ready" ? selected : []));
     core.info(reason);
     if (core.summary) {
-      await core.summary.addHeading("Dependency release policy").addRaw(reason + "\n\n" + details.join("\n")).write();
+      await core.summary
+        .addHeading("Dependency release policy")
+        .addRaw(reason + "\n\n" + details.join("\n"))
+        .write();
     }
     return { state, reason };
   }
   try {
     const event = context.payload.pull_request;
-    if (!event || !EVENTS.includes(context.eventName)) return finish("manual", "A supported Dependabot PR event is required.");
+    if (!event || !EVENTS.includes(context.eventName))
+      return finish("manual", "A supported Dependabot PR event is required.");
     const { data: pr } = await github.rest.pulls.get({ ...context.repo, pull_number: event.number });
     const repository = context.repo.owner + "/" + context.repo.repo;
     if (!isDependabotPullRequest(pr, repository) || pr.head.sha !== event.head.sha || pr.base.sha !== event.base.sha) {
       return finish("stale", "The PR changed. Rebase or reopen it to validate its current commits.");
     }
-    const labels = pr.labels.map(label => typeof label === "string" ? label : label.name)
+    const labels = pr.labels
+      .map(label => (typeof label === "string" ? label : label.name))
       .filter(name => name.startsWith("security-urgency:"));
     const urgency = labels.length ? labels[0].slice("security-urgency:".length) : "standard";
     if (labels.length > 1 || !["standard", "urgent", "emergency"].includes(urgency)) {
@@ -293,8 +353,18 @@ async function checkReleaseAge({ github, context, core, now = Date.now(), fetchM
     const changes = await changedReleases(github, context, pr);
     const inspected = await inspectReleases(changes.releases, { now, fetchMetadata });
     if (projects) {
-      if (!Array.isArray(projects) || !projects.length || projects.some(directory =>
-        typeof directory !== "string" || directory === ".." || posix.normalize(directory) !== directory || directory.startsWith("../") || posix.isAbsolute(directory))) {
+      if (
+        !Array.isArray(projects) ||
+        !projects.length ||
+        projects.some(
+          directory =>
+            typeof directory !== "string" ||
+            directory === ".." ||
+            posix.normalize(directory) !== directory ||
+            directory.startsWith("../") ||
+            posix.isAbsolute(directory)
+        )
+      ) {
         throw new ManualReviewError("The configured project directories are invalid.");
       }
       if (projects.length === 1) {
@@ -304,7 +374,9 @@ async function checkReleaseAge({ github, context, core, now = Date.now(), fetchM
         for (const directory of projects) {
           manifests[directory] = [];
           for (const ref of [pr.base.sha, pr.head.sha]) {
-            manifests[directory].push(JSON.parse(await readFile(github, context, posix.join(directory, "package.json"), ref)));
+            manifests[directory].push(
+              JSON.parse(await readFile(github, context, posix.join(directory, "package.json"), ref))
+            );
           }
         }
         selected = affectedProjects(projects, changes.files, manifests);
@@ -313,20 +385,35 @@ async function checkReleaseAge({ github, context, core, now = Date.now(), fetchM
       core.info("Affected projects: " + selected.join(", "));
     }
     const expedited = urgency === "urgent" || urgency === "emergency";
-    if (expedited && !await reviewedUrgency(github, context, pr)) {
-      return finish("approval", "Waiting for written approval of this commit from a repository writer for the urgent exception.");
+    if (expedited && !(await reviewedUrgency(github, context, pr))) {
+      return finish(
+        "approval",
+        "Waiting for written approval of this commit from a repository writer for the urgent exception."
+      );
     }
     const young = inspected.filter(record => !record.mature);
     if (young.length && !expedited) {
       const eligibleAt = new Date(Math.max(...young.map(record => record.eligibleAt))).toISOString();
-      return finish("waiting", "Waiting for seven-day release age. Eligible at " + eligibleAt + ".", young.slice(0, 30)
-        .map(record => "- " + record.name + "@" + record.version + ": " + new Date(record.eligibleAt).toISOString()));
+      return finish(
+        "waiting",
+        "Waiting for seven-day release age. Eligible at " + eligibleAt + ".",
+        young
+          .slice(0, 30)
+          .map(record => "- " + record.name + "@" + record.version + ": " + new Date(record.eligibleAt).toISOString())
+      );
     }
-    return finish("ready", expedited ? "A repository writer approved this urgent release-age exception." :
-      "All " + inspected.length + " new registry package versions meet the seven-day release-age policy.");
+    return finish(
+      "ready",
+      expedited
+        ? "A repository writer approved this urgent release-age exception."
+        : "All " + inspected.length + " new registry package versions meet the seven-day release-age policy."
+    );
   } catch (error) {
     const manual = error instanceof ManualReviewError || error instanceof SyntaxError;
-    return finish(manual ? "manual" : "retry", (manual ? "Manual review required: " : "Verification unavailable; retry needed: ") + error.message);
+    return finish(
+      manual ? "manual" : "retry",
+      (manual ? "Manual review required: " : "Verification unavailable; retry needed: ") + error.message
+    );
   }
 }
 
@@ -335,11 +422,23 @@ async function publishPolicyStatus({ github, context, core, sha, url, state, rea
   if (core.summary) await core.summary.addHeading("Dependency automation").addRaw(reason).write();
   const description = reason.replace(/\s+/g, " ").slice(0, 140);
   const { data } = await github.rest.repos.getCombinedStatusForRef({ ...context.repo, ref: sha });
-  if (data.statuses.some(status => status.context === "Dependency release policy" &&
-    status.state === state && status.description === description && status.target_url === url)) return;
+  if (
+    data.statuses.some(
+      status =>
+        status.context === "Dependency release policy" &&
+        status.state === state &&
+        status.description === description &&
+        status.target_url === url
+    )
+  )
+    return;
   await github.rest.repos.createCommitStatus({
-    ...context.repo, sha, state, context: "Dependency release policy",
-    description, target_url: url,
+    ...context.repo,
+    sha,
+    state,
+    context: "Dependency release policy",
+    description,
+    target_url: url,
   });
 }
 
@@ -349,28 +448,56 @@ function policyStatus(state) {
 
 function readPolicyDecision(job) {
   const step = job?.steps?.find(item => item.name.startsWith(DECISION_PREFIX) && item.conclusion === "success");
-  const match = step?.name.slice(DECISION_PREFIX.length).match(/^(ready|waiting|approval|retry|manual|stale)\. ([\s\S]+)$/);
+  const match = step?.name
+    .slice(DECISION_PREFIX.length)
+    .match(/^(ready|waiting|approval|retry|manual|stale)\. ([\s\S]+)$/);
   return match ? { state: match[1], reason: match[2] } : undefined;
 }
 
 async function recheckHeldPullRequests({ github, context, core, now = Date.now() }) {
-  const { data: workflow } = await github.rest.actions.getWorkflow({ ...context.repo, workflow_id: "dependency-check.yml" });
+  const { data: workflow } = await github.rest.actions.getWorkflow({
+    ...context.repo,
+    workflow_id: "dependency-check.yml",
+  });
   const pulls = await github.paginate(github.rest.pulls.list, { ...context.repo, state: "open", per_page: 100 });
   const repository = context.repo.owner + "/" + context.repo.repo;
   for (const pr of pulls.filter(candidate => isDependabotPullRequest(candidate, repository))) {
     try {
       const run = await findLatestValidationRun({
-        github, context, workflowId: workflow.id, branch: pr.head.ref, headSha: pr.head.sha,
+        github,
+        context,
+        workflowId: workflow.id,
+        branch: pr.head.ref,
+        headSha: pr.head.sha,
       });
       async function isCurrent() {
         const { data: current } = await github.rest.pulls.get({ ...context.repo, pull_number: pr.number });
-        if (!isDependabotPullRequest(current, repository) || current.head.sha !== pr.head.sha || current.base.sha !== pr.base.sha) return false;
-        const latest = await findLatestValidationRun({ github, context, workflowId: workflow.id, branch: pr.head.ref, headSha: pr.head.sha });
+        if (
+          !isDependabotPullRequest(current, repository) ||
+          current.head.sha !== pr.head.sha ||
+          current.base.sha !== pr.base.sha
+        )
+          return false;
+        const latest = await findLatestValidationRun({
+          github,
+          context,
+          workflowId: workflow.id,
+          branch: pr.head.ref,
+          headSha: pr.head.sha,
+        });
         return latest?.id === run?.id && latest?.run_attempt === run?.run_attempt && latest?.status === run?.status;
       }
       async function report(state, reason) {
-        if (!await isCurrent()) return;
-        await publishPolicyStatus({ github, context, core, sha: pr.head.sha, url: run?.html_url || pr.html_url, state, reason });
+        if (!(await isCurrent())) return;
+        await publishPolicyStatus({
+          github,
+          context,
+          core,
+          sha: pr.head.sha,
+          url: run?.html_url || pr.html_url,
+          state,
+          reason,
+        });
       }
       if (!run) {
         await report("failure", "No validation found for this commit. Rebase or reopen the PR to start validation.");
@@ -378,19 +505,31 @@ async function recheckHeldPullRequests({ github, context, core, now = Date.now()
       }
       if (!EVENTS.includes(run.event) || run.status !== "completed" || run.head_sha !== pr.head.sha) continue;
       if (run.conclusion === "cancelled") {
-        await report("failure", "Validation was cancelled. Rerun all jobs to complete the release policy and project checks.");
+        await report(
+          "failure",
+          "Validation was cancelled. Rerun all jobs to complete the release policy and project checks."
+        );
         continue;
       }
       const testedBase = run.pull_requests?.find(item => item.number === pr.number)?.base?.sha;
       if (testedBase !== pr.base.sha) {
-        await report("failure", "The base branch changed. Rebase the PR to validate the current base; rerunning the old run cannot refresh it.");
+        await report(
+          "failure",
+          "The base branch changed. Rebase the PR to validate the current base; rerunning the old run cannot refresh it."
+        );
         continue;
       }
       const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
-        ...context.repo, run_id: run.id, filter: "latest", per_page: 100,
+        ...context.repo,
+        run_id: run.id,
+        filter: "latest",
+        per_page: 100,
       });
       if (jobs.some(job => VALIDATION_JOBS.includes(job.name) && ["failure", "timed_out"].includes(job.conclusion))) {
-        await report("failure", "Project validation failed. The PR and branch remain open. Fix the failure, then rerun validation.");
+        await report(
+          "failure",
+          "Project validation failed. The PR and branch remain open. Fix the failure, then rerun validation."
+        );
         continue;
       }
       const gate = jobs.find(job => job.name === POLICY_JOB);
@@ -404,21 +543,35 @@ async function recheckHeldPullRequests({ github, context, core, now = Date.now()
         continue;
       }
       if (!decision && gate.conclusion === "success") {
-        await report("failure", "The policy result is unavailable. Rebase the PR to use the current dependency workflow.");
+        await report(
+          "failure",
+          "The policy result is unavailable. Rebase the PR to use the current dependency workflow."
+        );
         continue;
       }
       let retry = ["waiting", "retry"].includes(decision?.state) || ["failure", "timed_out"].includes(gate.conclusion);
       if (decision?.state === "ready") {
         const { data } = await github.rest.repos.getCombinedStatusForRef({ ...context.repo, ref: pr.head.sha });
-        retry = data.statuses.some(status => status.context === "Dependency release policy" &&
-          status.state === "pending" && status.description?.startsWith(FINAL_RETRY_PREFIX));
+        retry = data.statuses.some(
+          status =>
+            status.context === "Dependency release policy" &&
+            status.state === "pending" &&
+            status.description?.startsWith(FINAL_RETRY_PREFIX)
+        );
       }
       if (!retry) continue;
-      if (run.run_attempt >= 50 || !Number.isFinite(Date.parse(run.created_at)) || now - Date.parse(run.created_at) >= 30 * DAY_MS) {
-        await report("failure", "Automatic retries reached GitHub's age or attempt limit. Reopen the PR to start a fresh validation run.");
+      if (
+        run.run_attempt >= 50 ||
+        !Number.isFinite(Date.parse(run.created_at)) ||
+        now - Date.parse(run.created_at) >= 30 * DAY_MS
+      ) {
+        await report(
+          "failure",
+          "Automatic retries reached GitHub's age or attempt limit. Reopen the PR to start a fresh validation run."
+        );
         continue;
       }
-      if (!await isCurrent()) continue;
+      if (!(await isCurrent())) continue;
       await github.rest.actions.reRunWorkflow({ ...context.repo, run_id: run.id });
       await report("pending", "Automatic retry requested. Release policy and project validation will run again.");
       core.info("Rechecking held Dependabot PR #" + pr.number + ".");
@@ -430,8 +583,24 @@ async function recheckHeldPullRequests({ github, context, core, now = Date.now()
 }
 
 module.exports = {
-  POLICY_JOB, DECISION_PREFIX, FINAL_RETRY_PREFIX, VALIDATION_JOBS, EVENTS, MINIMUM_AGE_DAYS, IGNORED_RUN,
-  isDependabotPullRequest, parseNpmLock, parseYarnLock, findNewReleases,
-  inspectReleases, reviewedUrgency, checkReleaseAge, recheckHeldPullRequests,
-  affectedProjects, findLatestValidationRun, publishPolicyStatus, policyStatus, readPolicyDecision,
+  POLICY_JOB,
+  DECISION_PREFIX,
+  FINAL_RETRY_PREFIX,
+  VALIDATION_JOBS,
+  EVENTS,
+  MINIMUM_AGE_DAYS,
+  IGNORED_RUN,
+  isDependabotPullRequest,
+  parseNpmLock,
+  parseYarnLock,
+  findNewReleases,
+  inspectReleases,
+  reviewedUrgency,
+  checkReleaseAge,
+  recheckHeldPullRequests,
+  affectedProjects,
+  findLatestValidationRun,
+  publishPolicyStatus,
+  policyStatus,
+  readPolicyDecision,
 };
